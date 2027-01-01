@@ -47,6 +47,21 @@ def get(key):
 @app.get("/api/health")
 def health(): return dict(ok=True, models=len(engine.MODELS))
 
+def sniff(path):
+    size = path.stat().st_size
+    with path.open("rb") as f:
+        head = f.read(16)
+    print(f"upload: {size} bytes, starts with {head!r}")
+    if head[:2] == b"\x1f\x8b":
+        ext = ".nii.gz"
+    elif head[:4] in (b"\x5c\x01\x00\x00", b"\x00\x00\x01\x5c", b"\x1c\x02\x00\x00", b"\x00\x00\x02\x1c"):
+        ext = ".nii"
+    else:
+        shutil.rmtree(path.parent, ignore_errors=True)
+        what = "a ZIP archive, so extract it first" if head[:2] == b"PK" else "not a readable NIfTI file"
+        raise HTTPException(400, f"This file is {what}. Size: {size/1e6:.1f} MB.")
+    return path.rename(path.with_name("scan" + ext))
+
 @app.post("/api/scan")
 def scan(file: UploadFile):
     cleanup()
@@ -62,6 +77,7 @@ def scan(file: UploadFile):
             if size > MAX_MB << 20:
                 shutil.rmtree(folder); raise HTTPException(413, f"File is larger than {MAX_MB} MB.")
             out.write(chunk)
+            path = sniff(path)
     key = uuid.uuid4().hex
     JOBS[key] = dict(state="queued", step="Waiting in line", dir=str(folder), time=time.time())
     POOL.submit(run, key, path)

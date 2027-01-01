@@ -1,1 +1,1 @@
-window.API_URL = "https://YOUR-SERVICE.onrender.com";
+window.API_URL = "https://pancreas-segmentation-development.onrender.com";

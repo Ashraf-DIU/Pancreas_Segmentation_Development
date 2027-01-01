@@ -1,0 +1,90 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>PanA-VRR | Pancreas CT analysis</title>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+:root{--bg:#eef2f3;--panel:#fff;--ink:#132a33;--mute:#52666e;--line:#cfdadd;--act:#0b5d73;--g:#19d278;--r:#f03c46}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 "IBM Plex Sans",system-ui,sans-serif}
+header,main,footer{max-width:1100px;margin:auto;padding:20px}
+header{border-bottom:1px solid var(--line)}h1{margin:0;font-size:1.7rem}p{margin:.4em 0;color:var(--mute)}
+main{display:grid;grid-template-columns:340px 1fr;gap:24px;align-items:start}
+@media(max-width:800px){main{grid-template-columns:1fr}}
+section{background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:18px}
+input[type=file],input[type=range]{width:100%}label{display:block;margin:12px 0;font-size:.92rem}
+button,.btn{font:inherit;font-weight:500;border:1px solid var(--act);background:var(--act);color:#fff;border-radius:4px;padding:9px 16px;cursor:pointer;text-decoration:none;display:inline-block}
+button:disabled{opacity:.45;cursor:default}.tabs button{background:none;color:var(--act)}.tabs button[aria-pressed=true]{background:var(--act);color:#fff}
+#view{background:#000;min-height:420px;display:grid;place-items:center;border-radius:4px;margin:12px 0;color:#9fb0b6;text-align:center}
+#view img{max-width:100%;max-height:70vh;width:auto;height:min(560px,70vh);object-fit:contain}
+#verdict{font-size:1.15rem;font-weight:600;margin-top:16px;border-left:5px solid var(--line);padding-left:12px}
+#verdict.mass{border-color:var(--r)}#verdict.no_mass{border-color:var(--g)}
+dl{display:grid;grid-template-columns:1fr auto;gap:4px}dd{margin:0;font-weight:500}
+i{display:inline-block;width:18px;height:3px;vertical-align:middle;margin:0 6px 0 14px}footer{font-size:.88rem;color:var(--mute)}
+</style></head><body>
+<header><h1>PanA-VRR pancreas CT analysis</h1>
+<p>Upload a 3D abdominal CT to outline the pancreas and any suspected mass. Research demo, not for diagnosis.</p></header>
+<main>
+<section>
+  <label>CT volume (.nii or .nii.gz, portal venous phase works best)<input id="file" type="file" accept=".nii,.gz"></label>
+  <label><input id="ok" type="checkbox"> The scan is anonymised, I am allowed to upload it, and I understand this is not medical advice.</label>
+  <button id="go" disabled>Analyse scan</button>
+  <p id="msg" role="status"></p>
+  <div id="verdict" hidden></div><p id="note"></p><dl id="stats"></dl>
+  <a id="dl" class="btn" hidden>Download mask</a>
+</section>
+<section>
+  <div class="tabs"><button data-a="axial" aria-pressed="true">Axial</button> <button data-a="coronal" aria-pressed="false">Coronal</button> <button data-a="sagittal" aria-pressed="false">Sagittal</button></div>
+  <div id="view">Your scan appears here after analysis.</div>
+  <input id="slice" type="range" min="0" max="0" disabled aria-label="Slice">
+  <label><input id="lines" type="checkbox" checked> Show outlines <i style="background:var(--g)"></i>Pancreas <i style="background:var(--r)"></i>Suspected mass</label>
+</section>
+</main>
+<footer>In internal testing on 56 scans, mean mass overlap (Dice) was 43.65% and the model completely missed the mass in 12.5% of cases. It was trained only on scans that contain a pancreatic mass and has not been validated on healthy people or other hospitals. Talk to a doctor about any health concern. Uploaded scans are deleted after processing; results are kept briefly in server memory.</footer>
+<script src="config.js"></script>
+<script>
+const $=s=>document.querySelector(s), API=window.API_URL.replace(/\/$/,"");
+const TEXT={
+ mass:["Suspected pancreatic mass detected","A radiologist must review this. A mass is not always cancer, and the model can raise false alarms."],
+ no_mass:["Pancreas found, no mass detected by the model","This does not rule out cancer. Small or faint tumours can be missed."],
+ no_pancreas:["No pancreas detected in this scan","Check that the upload is an abdominal CT that includes the whole pancreas."]};
+let id,res,axis="axial";
+const ready=()=>$("#go").disabled=!($("#file").files[0]&&$("#ok").checked);
+$("#file").onchange=$("#ok").onchange=ready;
+function draw(){
+ if(!res)return; const img=new Image(); img.alt=axis+" CT slice";
+ img.src=`${API}/api/scan/${id}/slice/${axis}/${$("#slice").value}?outlines=${$("#lines").checked}`;
+ img.onload=()=>$("#view").replaceChildren(img);
+ img.onerror=()=>$("#view").textContent="This result has expired. Upload the scan again.";
+}
+function setAxis(a){
+ axis=a; document.querySelectorAll(".tabs button").forEach(b=>b.setAttribute("aria-pressed",b.dataset.a===a));
+ if(!res)return; const s=$("#slice"); s.disabled=false;
+ s.max=res.shape[["axial","coronal","sagittal"].indexOf(a)]-1; s.value=res.best[a]; draw();
+}
+document.querySelectorAll(".tabs button").forEach(b=>b.onclick=()=>setAxis(b.dataset.a));
+$("#slice").oninput=$("#lines").onchange=draw;
+async function call(url,opt){
+ const r=await fetch(API+url,opt), j=await r.json().catch(()=>({}));
+ if(!r.ok)throw Error(j.detail||"The server did not respond. Wait a minute and try again."); return j;
+}
+$("#go").onclick=async()=>{
+ $("#go").disabled=true; res=null; $("#verdict").hidden=$("#dl").hidden=true; $("#note").textContent=""; $("#stats").innerHTML="";
+ $("#view").textContent="Analysing. This can take several minutes."; $("#slice").disabled=true;
+ try{
+  $("#msg").textContent="Uploading";
+  const body=new FormData(); body.append("file",$("#file").files[0]);
+  id=(await call("/api/scan",{method:"POST",body})).id;
+  let j;
+  do{ await new Promise(r=>setTimeout(r,4000)); j=await call("/api/scan/"+id); $("#msg").textContent=j.step; }
+  while(j.state==="queued"||j.state==="running");
+  if(j.state==="error")throw Error(j.error);
+  res=j.result; $("#msg").textContent="Analysis finished";
+  const v=$("#verdict"); v.hidden=false; v.className=res.status; v.textContent=TEXT[res.status][0]; $("#note").textContent=TEXT[res.status][1];
+  if(res.status!=="no_pancreas"){
+   $("#stats").innerHTML=`<dt>Pancreas volume</dt><dd>${res.pancreas_ml} mL</dd><dt>Mass volume</dt><dd>${res.mass_ml} mL</dd><dt>Mass regions</dt><dd>${res.mass_regions}</dd>`;
+   $("#dl").href=`${API}/api/scan/${id}/mask`; $("#dl").hidden=false;
+  }
+  setAxis(axis);
+ }catch(e){ $("#msg").textContent=e.message; $("#view").textContent="No result to show."; }
+ ready();
+};
+</script></body></html>

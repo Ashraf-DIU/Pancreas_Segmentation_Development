@@ -51,7 +51,7 @@ def sniff(path):
     size = path.stat().st_size
     with path.open("rb") as f:
         head = f.read(16)
-    print(f"upload: {size} bytes, starts with {head!r}")
+    print(f"upload: {size} bytes")
     if head[:2] == b"\x1f\x8b":
         ext = ".nii.gz"
     elif head[:4] in (b"\x5c\x01\x00\x00", b"\x00\x00\x01\x5c", b"\x1c\x02\x00\x00", b"\x00\x00\x02\x1c"):
@@ -75,9 +75,10 @@ def scan(file: UploadFile):
         while chunk := file.file.read(1 << 20):
             size += len(chunk)
             if size > MAX_MB << 20:
-                shutil.rmtree(folder); raise HTTPException(413, f"File is larger than {MAX_MB} MB.")
+                out.close(); shutil.rmtree(folder, ignore_errors=True)
+                raise HTTPException(413, f"File is larger than {MAX_MB} MB.")
             out.write(chunk)
-            path = sniff(path)
+    path = sniff(path)
     key = uuid.uuid4().hex
     JOBS[key] = dict(state="queued", step="Waiting in line", dir=str(folder), time=time.time())
     POOL.submit(run, key, path)

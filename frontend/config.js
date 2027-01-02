@@ -1,1 +1,1 @@
-window.API_URL = "https://framed-collective-subscribers-defence.trycloudflare.com";
+window.API_URL = "https://powered-zen-relating-adrian.trycloudflare.com";
